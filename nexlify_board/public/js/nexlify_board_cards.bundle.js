@@ -135,8 +135,73 @@
 			a = make("span");
 			a.innerHTML = frappe.avatar(user, "avatar-xs");
 		}
-		frappe.ui.tooltip(a, { text: `${label}: ${frappe.user.full_name(user)}` });
-		return a;
+		// its avatar and name together, so the card says who without a hover
+		const who = make("span", "nx-card-user");
+		const name = make("span", "nx-card-user-name");
+		name.textContent = frappe.user.full_name(user);
+		// a user the desk has no name for yet: asked for with the others, its name put in when it comes
+		if (name.textContent === user) user_name(user).then((full) => full && (name.textContent = full));
+		who.append(a, name);
+		frappe.ui.tooltip(who, { text: `${label}: ${frappe.user.full_name(user)}` });
+		return who;
+	}
+
+	// users' names the desk doesn't know yet, asked for together (as Frappe's own board does)
+	const names_asked = {};
+	let names_queue = null;
+	function user_name(user) {
+		if (names_asked[user]) return names_asked[user];
+		names_queue = names_queue || { users: new Set(), waiters: [] };
+		const q = names_queue;
+		q.users.add(user);
+		names_asked[user] = new Promise((res) => q.waiters.push([user, res]));
+		clearTimeout(q.t);
+		q.t = setTimeout(() => {
+			names_queue = null;
+			frappe.xcall("frappe.desk.form.load.get_user_info_for_viewers", { users: [...q.users] })
+				.then((info) => {
+					frappe.update_user_info(info || {});
+					q.waiters.forEach(([u, res]) => res((info || {})[u] && info[u].fullname));
+				})
+				.catch(() => q.waiters.forEach(([, res]) => res(null)));
+		}, 60);
+		return names_asked[user];
+	}
+
+	// the card's own look: its corners, a lift on hover; on top its number after a dot of its column's color and
+	// its age, then its amount, its title, and a line over its footer
+	function ensure_card_css() {
+		if (document.getElementById("nx-card-css")) return;
+		const style = document.createElement("style");
+		style.id = "nx-card-css";
+		style.textContent = `
+			html body .kn-card.nx-card { border-radius: 14px !important; padding: 14px 14px 12px !important;
+				box-shadow: 0 1px 2px rgba(0,0,0,.05) !important; transition: box-shadow .18s ease, transform .18s ease; }
+			html body .kn-card.nx-card:hover { transform: translateY(-1px); box-shadow: 0 10px 22px -12px rgba(0,0,0,.3) !important; }
+			.kn-card.nx-card .kn-card-title { font-size: 14px; font-weight: 600; line-height: 19px; }
+			.nx-card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px;
+				font-size: 12px; color: var(--ink-gray-5, #777); }
+			.nx-card-top-name { display: inline-flex; align-items: center; gap: 7px; min-width: 0; font-weight: 600;
+				color: var(--ink-gray-7, #525252); letter-spacing: .02em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+			.nx-card-dot { width: 8px; height: 8px; border-radius: 999px; flex: none; background: var(--nx-band, #94a3b8); }
+			.nx-card-top-side { display: inline-flex; align-items: center; flex: none; }
+			.nx-card-first { margin: 0 0 8px !important; }
+			.kn-card.nx-card .nx-card-foot { margin-top: 10px !important; padding-top: 10px; border-top: 1px solid ${LINE}; }
+			.nx-card-foot-side { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; flex: none; }
+			.nx-card-subtitle { display: flex; align-items: center; gap: 5px; }
+			/* the subtitle (who the card is for, say a deal's customer) in a color that reads in light and dark */
+			.kn-card.nx-card .nx-card-subtitle, .kn-card.nx-card .nx-card-subtitle a { color: var(--ink-violet-7, #7c3aed) !important; font-weight: 500; }
+			.kn-card.nx-card .kn-card-title.nx-card-title-sub { color: var(--ink-violet-7, #7c3aed); }
+			.nx-card-user { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 150px; }
+			.nx-card-user .avatar { width: 22px !important; height: 22px !important; }
+			.nx-card-user .avatar-frame { font-size: 10px !important; font-weight: 700; }
+			.nx-card-user-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px;
+				color: var(--ink-gray-7, #555); }
+			.nx-hero-amount { font-size: 24px; font-weight: 700; letter-spacing: -.02em; line-height: 28px;
+				font-variant-numeric: tabular-nums; color: ${STRONG}; }
+			.kn-card.nx-card .nx-card-body { margin-top: 2px !important; }
+		`;
+		document.head.appendChild(style);
 	}
 
 	const hist_cache = {};
@@ -358,7 +423,7 @@
 			const rule_badges = (layout.rules || []).filter((r) => r.badge && test(r.condition, doc));
 			hero.innerHTML = hv
 				? `<div class="nx-hero-row" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-					<span style="font-size:20px;font-weight:700;color:${STRONG}" title="${esc(full)}">${esc(text)}</span>${chip}</div>`
+					<span class="nx-hero-amount" title="${esc(full)}">${esc(text)}</span>${chip}</div>`
 				: `<div class="nx-hero-row" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
 					<span style="font-size:14px;color:${MUTED}">${esc(__("Not priced yet"))}</span></div>`;
 			const hrow = hero.querySelector(".nx-hero-row");
@@ -407,23 +472,51 @@
 		const title_row = el.querySelector(".kn-title-row");
 		const t = title_row && title_row.querySelector(".kn-card-title");
 		if (t && layout.title_field && doc[layout.title_field]) t.textContent = doc[layout.title_field];
+		if (t) t.classList.remove("nx-card-title-sub");
+		// the document's name, when it shows, on a line of its own at the card's top: a dot of its column's color
+		// before it, the card's age (Frappe's, taken from the footer) at the other end; the amount comes right under
+		const foot = el.querySelector(":scope > div.mt-3");
+		if (foot) foot.classList.add("nx-card-foot");
 		if (t && cint(layout.show_name) && t.textContent !== card.name) {
-			const n = make("div", "nx-card-added",
-				`font-size:11px;color:${MUTED};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px`);
-			n.textContent = card.name;
+			const top = make("div", "nx-card-added nx-card-top");
+			const n = make("span", "nx-card-top-name");
+			n.innerHTML = `<i class="nx-card-dot"></i>${esc(card.name)}`;
 			n.title = card.name;
-			title_row.insertAdjacentElement("afterend", n);
+			const side = make("span", "nx-card-top-side");
+			const left = foot && foot.querySelector(":scope > .inline-flex");
+			const age = el._nx_age || (foot && foot.lastElementChild !== left ? foot.lastElementChild : null);
+			if (age) {
+				el._nx_age = age;
+				side.appendChild(age);
+			}
+			top.append(n, side);
+			el.prepend(top);
+			const hero = body.querySelector(".nx-hero-row");
+			if (hero && hero.parentElement) {
+				hero.parentElement.classList.add("nx-card-added", "nx-card-first");
+				top.insertAdjacentElement("afterend", hero.parentElement);
+			}
 		}
 
 		const rules = (layout.rules || []).filter((r) => test(r.condition, doc));
 		const stripe = rules.find((r) => r.color);
-		el.style.borderLeft = stripe ? `3px solid ${stripe.color}` : card.color ? `3px solid ${card.color}` : "";
+		ensure_card_css();
+		el.classList.add("nx-card");
+		if (stripe || card.color) el.style.setProperty("--nx-band", stripe ? stripe.color : card.color);
+		if (!stripe && page && page.field_name && layout.column_color_field) {
+			// the card's column: the one it sits in, else its own value of the board's field
+			const column = (el.closest(".kn-column") || {}).dataset?.col || doc[page.field_name];
+			colors_of(dt, layout, page.field_name).then((colors) => {
+				if (colors[column]) el.style.setProperty("--nx-band", colors[column]);
+			});
+		}
 
 		const lines = make("div", "", "display:flex;flex-direction:column;gap:2px");
 		const subtitles = [];
 		const badges = make("div", "", "display:flex;flex-wrap:wrap;gap:4px");
 		const numbers = make("div", "", "display:grid;grid-template-columns:repeat(auto-fit,minmax(88px,1fr));gap:6px 12px");
 		const bottom = [];
+		const dates = [];
 		if (!layout.hero_field) rules.filter((r) => r.badge).forEach((r) => badges.appendChild(badge({ label: __(r.badge), theme: r.badge_theme || "gray" })));
 
 		const compact = cint(layout.compact_numbers);
@@ -442,7 +535,7 @@
 				n.title = `${label}: ${full}`;
 				numbers.appendChild(n);
 			} else if (f.show_as === "Date") {
-				bottom.push(date_badge(v, label));
+				dates.push(date_badge(v, label));
 			} else if (f.show_as === "User") {
 				bottom.push(user_avatar(page, v, label));
 			} else {
@@ -452,17 +545,19 @@
 					`font-size:12px;color:${MUTED};white-space:nowrap;overflow:hidden;text-overflow:ellipsis`);
 				const html = frappe.format(v, df, { inline: true }, doc);
 				s.innerHTML = f.show_as === "Subtitle" ? html : `${esc(label)}: <span style="color:${STRONG}">${html}</span>`;
-				// a subtitle goes under the card's title; the other lines with the card's details
+				// a subtitle goes under the card's title (not when it says what the title says); the other lines
+				// with the card's details
+				if (f.show_as === "Subtitle" && t && s.textContent.trim() === t.textContent.trim()) {
+					t.classList.add("nx-card-title-sub");
+					return;
+				}
 				if (f.show_as === "Subtitle" && title_row) subtitles.push(s);
 				else lines.appendChild(s);
 			}
 		});
 
-		// under the title, after the document's name when it shows
+		// under the title (the document's name, when it shows, is a chip over it)
 		let anchor = title_row;
-		if (anchor && anchor.nextElementSibling && anchor.nextElementSibling.classList.contains("nx-card-added")) {
-			anchor = anchor.nextElementSibling;
-		}
 		subtitles.forEach((s) => {
 			anchor.insertAdjacentElement("afterend", s);
 			anchor = s;
@@ -568,7 +663,6 @@
 		}
 
 		if (bottom.length) {
-			const foot = el.querySelector(":scope > div.mt-3");
 			let holder = foot && foot.querySelector(":scope > .inline-flex");
 			if (foot && !holder) {
 				holder = make("div", "inline-flex items-center gap-2 min-w-0");
@@ -583,10 +677,17 @@
 				holder.appendChild(b);
 			});
 		}
+		// its dates at the footer's other end
+		if (dates.length) {
+			const side = make("div", "nx-card-added nx-card-foot-side");
+			dates.forEach((b) => side.appendChild(b));
+			if (foot) foot.appendChild(side);
+			else body.appendChild(side);
+		}
 	}
 
-	// the column headers (Large Column Titles): each name bigger, in its column's color, its count in a pill, a
-	// band of the color on top. The color is the stage's own (Column Color Field), else the board column's. Set
+	// the column headers (Large Column Titles): each name in capitals, in its column's color, its count in a pill,
+	// the header itself a soft block of the color. The color is the stage's own (Column Color Field), else the board column's. Set
 	// on the headers Frappe draws, again each time it draws them: styles only, so the board's other scripts
 	// that watch the headers aren't woken.
 	const column_colors = {};
@@ -622,13 +723,21 @@
 			const color = colors[col.dataset.col] || dot_color(dot) || "var(--ink-gray-5, #888)";
 			// the text darker (lighter in dark mode) than the color, to read on the column
 			const ink = `color-mix(in srgb, ${color} 72%, var(--ink-gray-9, #111))`;
-			col.style.borderTop = `3px solid ${color}`;
-			header.style.paddingTop = "10px";
+			// the header is a soft block of the color, the column's top corners round it
+			Object.assign(header.style, {
+				background: `color-mix(in srgb, ${color} 16%, transparent)`,
+				borderRadius: getComputedStyle(col).borderTopLeftRadius + " " + getComputedStyle(col).borderTopRightRadius + " 0 0",
+				padding: "10px 12px",
+				marginBottom: "8px",
+			});
 			if (dot) dot.style.display = "none";
+			// in capitals, bold, with room between the letters so they read clearly
 			Object.assign(title.style, {
-				fontSize: "15px",
-				fontWeight: "700",
-				letterSpacing: "-0.005em",
+				fontSize: "13px",
+				fontWeight: "800",
+				letterSpacing: "0.07em",
+				lineHeight: "20px",
+				textTransform: "uppercase",
 				color: ink,
 				fontFamily: layout.column_title_font || "",
 			});
