@@ -177,6 +177,8 @@
 		style.textContent = `
 			html body .kn-card.nx-card { border-radius: 14px !important; padding: 14px 14px 12px !important;
 				box-shadow: 0 1px 2px rgba(0,0,0,.05) !important; transition: box-shadow .18s ease, transform .18s ease; }
+			/* see-through a little: the column's color shows through the card */
+			html body .kn-column .kn-card.nx-card { background: color-mix(in srgb, var(--card-bg, #fff) 62%, transparent) !important; }
 			html body .kn-card.nx-card:hover { transform: translateY(-1px); box-shadow: 0 10px 22px -12px rgba(0,0,0,.3) !important; }
 			.kn-card.nx-card .kn-card-title { font-size: 14px; font-weight: 600; line-height: 19px; }
 			.nx-card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px;
@@ -730,6 +732,12 @@
 				padding: "10px 12px",
 				marginBottom: "8px",
 			});
+			// the whole column a soft wash of the color, its cards as they are
+			Object.assign(col.style, {
+				// a layer over the column's own background, so it follows light and dark
+				backgroundImage: `linear-gradient(color-mix(in srgb, ${color} 9%, transparent), color-mix(in srgb, ${color} 9%, transparent))`,
+				borderColor: `color-mix(in srgb, ${color} 22%, transparent)`,
+			});
 			if (dot) dot.style.display = "none";
 			// in capitals, bold, with room between the letters so they read clearly
 			Object.assign(title.style, {
@@ -913,6 +921,20 @@
 							console.error("Nexlify Board card", e);
 						}
 					},
+				},
+				// a board with no card yet (a user with no deals) gets its columns' look all the same: an empty
+				// column is drawn without a page, so the page is the list view on screen (Frappe's cur_list)
+				renderEmptyState: (column, el) => {
+					if (raw.renderEmptyState) raw.renderEmptyState(column, el);
+					setTimeout(() => {
+						const page = window.cur_list && window.cur_list._kanban;
+						if (!page || page.doctype !== dt) return;
+						try {
+							style_columns(dt, layout, page);
+						} catch (e) {
+							console.error("Nexlify Board columns", e);
+						}
+					});
 				},
 				renderCard: (card, el, ctx, page) => {
 					try {
